@@ -1,0 +1,148 @@
+// ==UserScript==
+// @name         SimplePlanes Complete Blocker v3.3
+// @namespace    http://tampermonkey.net/
+// @version      3.3
+// @description  Dynamically hide blocked users' posts, comments, profiles, and forum threads on SimplePlanes, including new forums they post
+// @author       You
+// @match        https://www.simpleplanes.com/*
+// @grant        GM_xmlhttpRequest
+// @connect      simpleplanes.com
+// ==/UserScript==
+
+(function() {
+    'use strict';
+
+    // ---------------------------
+    // 1️⃣ Configuration
+    // ---------------------------
+    const blockedUsers = ["InsertUsername", "InsertUsername"];
+    const blockedForumIDs = new Set();
+    const userPostsCache = {}; // To avoid refetching same user too often
+
+    // ---------------------------
+    // 2️⃣ Helper functions
+    // ---------------------------
+
+    // Hide posts/comments by blocked users
+    function hidePostsAndComments() {
+        document.querySelectorAll(".post, .comment, .commentItem, .postItem").forEach(el => {
+            const usernameEl = el.querySelector("a[href*='/u/']");
+            if (usernameEl) {
+                blockedUsers.forEach(user => {
+                    if (usernameEl.href.includes(`/u/${user}`)) {
+                        el.style.display = "none";
+                    }
+                });
+            }
+        });
+    }
+
+    // Hide profile links
+    function hideProfileLinks() {
+        document.querySelectorAll("a[href*='/u/']").forEach(link => {
+            blockedUsers.forEach(user => {
+                if (link.href.includes(`/u/${user}`)) {
+                    link.style.display = "none";
+                }
+            });
+        });
+    }
+
+    // Wipe blocked pages (profiles, forum threads)
+    function blockPages() {
+        const url = window.location.href;
+
+        // Profile pages
+        blockedUsers.forEach(user => {
+            if (url.includes(`/u/${user}`)) {
+                document.documentElement.innerHTML = `
+                    <h1 style="text-align:center;margin-top:50px;font-family:sans-serif;color:#aaa;">
+                        🚫 This user is blocked.
+                    </h1>
+                `;
+            }
+        });
+
+        // Forum thread pages by forum ID
+        blockedForumIDs.forEach(forumID => {
+            if (url.includes(`/Forums/View/${forumID}/`)) {
+                document.documentElement.innerHTML = `
+                    <h1 style="text-align:center;margin-top:50px;font-family:sans-serif;color:#aaa;">
+                        🚫 This forum thread is by a blocked user.
+                    </h1>
+                `;
+            }
+        });
+    }
+
+    // Hide forum links in list pages
+    function hideForumLinks() {
+        document.querySelectorAll("a[href*='/Forums/View/']").forEach(link => {
+            const urlParts = link.href.split("/");
+            const forumID = urlParts[4];
+            if (blockedForumIDs.has(forumID)) {
+                link.closest(".postItem, .forumPostItem, .post-list-item")?.remove();
+            }
+        });
+    }
+
+    // ---------------------------
+    // 3️⃣ Fetch blocked user's posts to collect forum IDs
+    // ---------------------------
+    function fetchUserPosts(user) {
+        if (userPostsCache[user]) return; // Already fetched recently
+
+        const url = `https://www.simpleplanes.com/u/${user}/Posts`;
+
+        GM_xmlhttpRequest({
+            method: "GET",
+            url: url,
+            onload: function(response) {
+                if (response.status === 200) {
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(response.responseText, "text/html");
+
+                    // Find forum links on their posts page
+                    doc.querySelectorAll("a[href*='/Forums/View/']").forEach(link => {
+                        const forumID = link.href.split("/")[4];
+                        blockedForumIDs.add(forumID);
+                    });
+
+                    userPostsCache[user] = Date.now(); // mark fetched
+                }
+            }
+        });
+    }
+
+    function fetchAllBlockedUsersPosts() {
+        blockedUsers.forEach(user => fetchUserPosts(user));
+    }
+
+    // ---------------------------
+    // 4️⃣ Main run function
+    // ---------------------------
+    function runBlocker() {
+        hidePostsAndComments();
+        hideProfileLinks();
+        hideForumLinks();
+        blockPages();
+        fetchAllBlockedUsersPosts();
+    }
+
+    // Initial run
+    runBlocker();
+
+    // Observe DOM changes
+    const observer = new MutationObserver(mutations => {
+        mutations.forEach(mutation => {
+            mutation.addedNodes.forEach(node => {
+                if (node.nodeType === 1) runBlocker();
+            });
+        });
+    });
+
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    // Periodic interval to catch new content and new forums
+    setInterval(runBlocker, 60000); // every 60s
+})();
